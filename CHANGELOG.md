@@ -1,3 +1,30 @@
+## v2.13.0 (2026-12-31) - Heat-Up Learning Reworked 🧠
+**Minor Release**
+
+The formula stays the same (duration = deadtime + mass × rise + loss × outdoor difference), but mass and loss are now recalculated from the last 14 heat-ups instead of being nudged a little after each run.
+
+> [!IMPORTANT]
+> **After updating**
+> * Your learned values and schedules are kept. From the third heat-up on, mass and loss are recalculated from the newly recorded runs.
+> * The learned **mass can rise considerably** (values of 130–270 min/K have been measured in real rooms) while the **loss factor often drops to 0**. Both are expected: the old model could not go above the heating profile's limit and made up for it with the outdoor term.
+> * If a room really needs longer than the *Max Preheat Duration*, the existing repair issue tells you so. Increase the limit in that case.
+
+### 🧠 Learning
+* **Refit from the last 14 heat-ups**: A regularised least-squares fit determines mass and loss together. The outdoor term stays near 0 until the data support it, which stops the far too early starts on cold days.
+* **Small rises count fully**: Rises between 0.3 and 0.8 K were learned at only a fifth of the normal rate.
+* **Mass is no longer limited by the heating profile** (was e.g. 40 min/K for modern radiators). Fixed limits are 1–480 min/K for mass and 0–50 for loss. The profile still provides the starting values.
+* **Every accepted heat-up counts** towards the confidence. Before, runs that changed the model by more than 20 % did not.
+* Heat-ups without a real outdoor temperature are recorded with an unknown outdoor difference.
+* **Reset Thermal Model** also clears the recorded heat-ups.
+* **Measured deadtime survives a restart**: It was loaded but never saved, so every restart fell back to the profile value and the prediction no longer matched the learned mass until the next heat-up. Zones without a measurement still start from the profile value. Like the mass, a stored deadtime does not follow a later change of the heating profile; press **Reset Thermal Model** after changing it.
+
+### 🛠️ Diagnostics
+* The *Physical Limit Reached* repair issue no longer fires for a low loss factor, which is normal now.
+* Removed the *heating slower/faster than the profile allows* repair issues together with the profile limits. Existing ones are cleaned up.
+* The health score is no longer reduced when the mass lies outside the old profile range.
+
+---
+
 ## v2.12.4 (2026-11-12) - House Hub & Options Fixes 🏠
 **Patch Release**
 

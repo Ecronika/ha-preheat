@@ -34,8 +34,7 @@ from .const import (
     DIAG_MAX_VALVE_POS,
     CONF_MAX_PREHEAT_HOURS,
     DEFAULT_MAX_HOURS,
-    LEARNING_STALL_EXPIRY_SEC,
-    MASS_BOUND_STREAK_LIMIT
+    LEARNING_STALL_EXPIRY_SEC
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,8 +58,6 @@ class DiagnosticsManager:
             "last_check_ts": 0.0,
             "stale_sensor_counter": 0, # Added initialization
             "last_learning_attempt_ts": 0.0,
-            "mass_bound_streak": 0,  # consecutive learning runs pushing past a profile bound
-            "mass_bound_side": None,  # "lower" / "upper"
         }
 
     def load_data(self, data: dict[str, Any]) -> None:
@@ -106,8 +103,9 @@ class DiagnosticsManager:
     # Persistent issues survive restarts, so they must be removed explicitly.
     LEGACY_ISSUE_IDS = (
         "physics_limit",          # old absolute mass/loss limits (physics_limit_mass_min/max, ...)
-        "physics_railing",        # shared railing issue (split, then replaced by mass_at_bound)
-        "physics_railing_mass",   # replaced by mass_at_bound (v2.12.0)
+        "physics_railing",        # shared railing issue (split per metric)
+        "physics_railing_mass",
+        "mass_at_bound",          # profile bounds no longer limit the learned mass (v2.13.0)
         "limit_exceeded",         # renamed to duration_limit_exceeded
         "sensor_unit",            # renamed to sensor_unit_mismatch
         "missing_schedule",
@@ -131,19 +129,6 @@ class DiagnosticsManager:
                   if isinstance(t, datetime)]
         return max(stamps) if stamps else None
 
-    def note_model_update(self, physics: ThermalPhysics) -> None:
-        """Called after each successful model update: count consecutive updates that
-        tried to push the mass factor past the same profile bound."""
-        side = physics.last_mass_clamped
-        if side and side == self.data.get("mass_bound_side"):
-            self.data["mass_bound_streak"] = self.data.get("mass_bound_streak", 0) + 1
-        elif side:
-            self.data["mass_bound_side"] = side
-            self.data["mass_bound_streak"] = 1
-        else:
-            self.data["mass_bound_side"] = None
-            self.data["mass_bound_streak"] = 0
-
     def _get_conf(self, key: str, default: Any = None) -> Any:
         # Proxy to coordinator for config access
         return self.coordinator._get_conf(key, default)
@@ -159,23 +144,8 @@ class DiagnosticsManager:
         """Check physics sanity."""
         # 1. Railing Check
         loss = physics.loss_factor
-        # Mass: warn when learning keeps pushing past the heating profile's bound (the value
-        # is clamped there, so the profile likely does not match the room or learning is off).
-        # Replaces the old absolute 5/240 check, which could never fire inside profile bounds.
-        side = self.data.get("mass_bound_side")
-        streak = self.data.get("mass_bound_streak", 0)
-        if side and streak >= MASS_BOUND_STREAK_LIMIT:
-            value = f"{physics.mass_factor:.1f}"
-            if side == "upper":
-                self._create_issue("mass_at_bound", translation_key="mass_at_upper_bound",
-                                   translation_placeholders={"value": value, "count": str(streak)})
-            else:
-                self._create_issue("mass_at_bound", translation_key="mass_at_lower_bound",
-                                   translation_placeholders={"value": value, "count": str(streak)})
-        else:
-            self._delete_issue("mass_at_bound")
-             
-        if loss <= 1.0 or loss >= 20.0:
+        # No lower limit: a loss of 0 is normal while the data show no outdoor influence
+        if loss >= 20.0:
              self._create_issue("physics_railing_loss", translation_key="physics_railing", translation_placeholders={"metric": "Loss Factor"})
         else:
              self._delete_issue("physics_railing_loss")

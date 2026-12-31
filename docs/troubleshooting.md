@@ -11,10 +11,12 @@
 
 ### "It starts too late / The room is cold."
 *   **Solution**: Increase the **Buffer** in the configuration options.
-*   The system *will* learn from this mistake. If it misses the target, the next day's prediction will be more aggressive.
+*   The system *will* learn from this mistake: the missed run is recorded with the time the full heat-up would have taken. From the third recorded heat-up on, the prediction is recalculated after every run.
+*   If the repair issue about the exceeded **Max Preheat Duration** appears, the room needs longer than the zone is allowed to preheat. Increase that limit in the options.
 
 ### "It starts way too early!"
-*   Check your **Heating Profile**. Did you select "Floor Heating" for a radiator? Floor heating profiles assume massive delays (3+ hours).
+*   Give it three heat-ups. A new or reset zone uses the defaults of its **Heating Profile** until then. Did you select "Floor Heating" for a radiator? Floor heating profiles assume massive delays (3+ hours).
+*   If the values were learned while the heating did not work normally (e.g. boiler fault, throttled supply), press **Reset Thermal Model**. Otherwise old heat-ups drop out after 14 new ones.
 *   Check the **Outdoor Temperature**. If `weather_entity` is missing or reporting wrong values (e.g., -20°C), the system might panic and over-heat.
 
 ---
@@ -24,7 +26,7 @@
 The integration includes 15+ built-in health checks that appear as "Repair Issues" in your Home Assistant **Settings → Repairs** dashboard.
 
 *   **Stale Sensor**: Warning if your temperature sensor hasn't updated in >6 hours.
-*   **Physics Railing**: Alert if the learning model has hit its limits.
+*   **Physics Railing**: Alert if the learned outdoor influence (Loss Factor) is unusually high (20 or more). A Loss Factor of 0 is normal.
 *   **Zombie Schedule**: Error if your Schedule Helper has no events.
 *   **Forecast Missing**: Warning if weather data is unavailable in Advanced Mode.
 

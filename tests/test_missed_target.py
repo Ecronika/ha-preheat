@@ -1,5 +1,5 @@
 """Regression tests: runs that miss the target must teach the model a longer heat-up,
-deadtime falls back to the profile, and a stuck mass factor raises a repair issue."""
+deadtime falls back to the profile, and only a high loss factor raises a repair issue."""
 import sys
 import os
 import unittest
@@ -44,7 +44,6 @@ from custom_components.preheat.physics import ThermalPhysics, ThermalModelData
 from custom_components.preheat.const import (
     CONF_HEATING_PROFILE,
     HEATING_PROFILES,
-    MASS_BOUND_STREAK_LIMIT,
     PROFILE_RADIATOR_NEW,
 )
 
@@ -69,7 +68,7 @@ def issue_state_physics():
     """Model state as reported in the issue (mass at profile min, deadtime 0, many samples)."""
     return ThermalPhysics(
         data=ThermalModelData(mass_factor=10.0, loss_factor=2.75, sample_count=50, deadtime=0.0),
-        profile_data=RADIATOR, learning_rate=0.3,
+        profile_data=RADIATOR,
     )
 
 
@@ -144,65 +143,19 @@ class TestDeadtimeFallback(unittest.TestCase):
         self.assertEqual(p.deadtime, 0.0)
 
 
-class TestMassBoundWarning(unittest.TestCase):
+class TestLossRailing(unittest.TestCase):
 
-    def setUp(self):
-        self.manager = DiagnosticsManager(MagicMock(), MagicMock(entry_id="zone", title="Office"), MagicMock())
-        self.manager._create_issue = MagicMock()
-        self.manager._delete_issue = MagicMock()
-
-    def _physics_pushed(self, side):
-        p = ThermalPhysics(profile_data=RADIATOR)
-        p.mass_factor = RADIATOR["mass_factor_max"] if side == "upper" else RADIATOR["mass_factor_min"]
-        p.last_mass_clamped = side
-        return p
-
-    def _run_diag(self, physics):
+    def _issue_for(self, loss):
         import asyncio
-        pred = {"limit_exceeded": False, "uncapped_duration": 60.0}
-        asyncio.run(self.manager._diag_physics({}, physics, None, pred))
+        manager = DiagnosticsManager(MagicMock(), MagicMock(entry_id="zone", title="Office"), MagicMock())
+        manager._create_issue = MagicMock()
+        manager._delete_issue = MagicMock()
+        physics = ThermalPhysics(ThermalModelData(200.0, loss, 10, 0.0, 15.0), RADIATOR)
+        asyncio.run(manager._diag_physics({}, physics, None, {"limit_exceeded": False}))
+        return [c.args[0] for c in manager._create_issue.call_args_list]
 
-    def _created(self):
-        return [c for c in self.manager._create_issue.call_args_list if c.args[0] == "mass_at_bound"]
+    def test_no_loss_and_high_mass_are_normal(self):
+        self.assertEqual(self._issue_for(0.0), [])
 
-    def test_update_clamped_at_bound_is_tracked(self):
-        physics = ThermalPhysics(ThermalModelData(10.5, 2.0, 30, 0.0, 15.0), RADIATOR, learning_rate=0.3)
-        physics.update_model(10.0, 2.0, 16.0, 80.0)   # far shorter than predicted -> pushes below 10
-        self.assertEqual(physics.last_mass_clamped, "lower")
-        self.assertEqual(physics.mass_factor, RADIATOR["mass_factor_min"])
-        physics.update_model(physics.calculate_duration(2.0, 16.0), 2.0, 16.0, 80.0)  # no error
-        self.assertIsNone(physics.last_mass_clamped)
-
-    def test_warning_after_streak_upper(self):
-        physics = self._physics_pushed("upper")
-        for _ in range(MASS_BOUND_STREAK_LIMIT - 1):
-            self.manager.note_model_update(physics)
-        self._run_diag(physics)
-        self.assertEqual(self._created(), [])
-
-        self.manager.note_model_update(physics)
-        self._run_diag(physics)
-        call = self._created()[-1]
-        self.assertEqual(call.kwargs["translation_key"], "mass_at_upper_bound")
-        self.assertEqual(call.kwargs["translation_placeholders"]["count"], str(MASS_BOUND_STREAK_LIMIT))
-
-    def test_warning_lower_and_reset_by_normal_update(self):
-        pushed = self._physics_pushed("lower")
-        for _ in range(MASS_BOUND_STREAK_LIMIT):
-            self.manager.note_model_update(pushed)
-        self._run_diag(pushed)
-        self.assertEqual(self._created()[-1].kwargs["translation_key"], "mass_at_lower_bound")
-
-        normal = self._physics_pushed("lower")
-        normal.last_mass_clamped = None   # at the bound, but the fit no longer pushes past it
-        self.manager.note_model_update(normal)
-        self._run_diag(normal)
-        self.manager._delete_issue.assert_any_call("mass_at_bound")
-        self.assertEqual(self.manager.data["mass_bound_streak"], 0)
-
-    def test_side_change_restarts_streak(self):
-        for _ in range(MASS_BOUND_STREAK_LIMIT - 1):
-            self.manager.note_model_update(self._physics_pushed("lower"))
-        self.manager.note_model_update(self._physics_pushed("upper"))
-        self.assertEqual(self.manager.data["mass_bound_streak"], 1)
-        self.assertEqual(self.manager.data["mass_bound_side"], "upper")
+    def test_high_loss_warns(self):
+        self.assertEqual(self._issue_for(20.0), ["physics_railing_loss"])

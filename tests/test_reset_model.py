@@ -53,7 +53,8 @@ from custom_components.preheat.const import (
 def _mislearned_physics(profile_data):
     return ThermalPhysics(
         data=ThermalModelData(mass_factor=37.5, loss_factor=22.0, sample_count=17,
-                              avg_error=42.0, deadtime=88.0),
+                              avg_error=42.0, deadtime=88.0,
+                              heatup_samples=[[200.0, 1.0, 10.0]] * 3),
         profile_data=profile_data,
     )
 
@@ -71,8 +72,9 @@ class TestPhysicsReset(unittest.TestCase):
         self.assertEqual(physics.deadtime, profile["deadtime"])
         self.assertEqual(physics.sample_count, 0)
         self.assertEqual(physics.avg_error, 0.0)
+        self.assertEqual(physics.heatup_samples, [])
 
-    def test_reset_with_new_profile_applies_its_defaults_and_bounds(self):
+    def test_reset_with_new_profile_applies_its_defaults(self):
         physics = _mislearned_physics(HEATING_PROFILES[PROFILE_RADIATOR_NEW])
         concrete = HEATING_PROFILES[PROFILE_FLOOR_CONCRETE]
 
@@ -80,8 +82,6 @@ class TestPhysicsReset(unittest.TestCase):
 
         self.assertEqual(physics.mass_factor, concrete["default_mass"])
         self.assertEqual(physics.deadtime, concrete["deadtime"])
-        self.assertEqual(physics.min_mass, concrete["mass_factor_min"])
-        self.assertEqual(physics.max_mass, concrete["mass_factor_max"])
 
     def test_reset_without_profile_uses_code_defaults(self):
         physics = ThermalPhysics(data=ThermalModelData(50.0, 30.0, 9, 5.0, 40.0))
@@ -122,6 +122,8 @@ class TestCoordinatorResetModel(unittest.IsolatedAsyncioTestCase):
         saved = coord._store.async_save.await_args.args[0]
         self.assertEqual(saved["model_mass_factor"], profile["default_mass"])
         self.assertEqual(saved["sample_count"], 0)
+        self.assertEqual(saved["heatup_samples"], [])
+        self.assertEqual(saved["deadtime"], profile["deadtime"])  # not the old measurement (88)
         coord.async_refresh.assert_awaited_once()
 
     async def test_reset_model_uses_current_profile(self):
@@ -190,8 +192,6 @@ class TestFreshInstallUsesProfile(unittest.IsolatedAsyncioTestCase):
         profile = HEATING_PROFILES[PROFILE_FLOOR_CONCRETE]
         self.assertEqual(coord.physics.mass_factor, profile["default_mass"])
         self.assertEqual(coord.physics.deadtime, profile["deadtime"])
-        self.assertEqual(coord.physics.min_mass, profile["mass_factor_min"])
-        self.assertEqual(coord.physics.max_mass, profile["mass_factor_max"])
         self.assertEqual(coord.physics.sample_count, 0)
         self.assertEqual(coord.cooling_analyzer.learned_tau, profile["default_coast"])
 

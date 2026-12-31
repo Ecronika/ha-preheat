@@ -579,37 +579,13 @@ class TestV2_11_3_Bugfixes(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(coord._outdoor_is_real)
 
     async def test_physics_learning_gating(self):
+        """Without a real outdoor reading the heat-up counts, but its outdoor delta does not."""
         from custom_components.preheat.physics import ThermalPhysics
         
         physics = ThermalPhysics()
-        physics.mass_factor = 10.0
-        physics.loss_factor = 2.0
-        physics.learning_rate = 0.5
-        physics.avg_error = 0.0
-        
-        # Case A: outdoor_valid=False -> mass factor should update, loss factor remains unchanged
-        success = physics.update_model(
-            actual_duration=35.0,
-            delta_t_in=1.0,
-            delta_t_out=1.0,
-            valve_position=None,
-            outdoor_valid=False
-        )
-        self.assertTrue(success)
-        self.assertNotEqual(physics.mass_factor, 10.0)
-        self.assertEqual(physics.loss_factor, 2.0)
-        
-        # Case B: outdoor_valid=True -> loss factor should update
-        physics.mass_factor = 10.0 # reset
-        success = physics.update_model(
-            actual_duration=35.0,
-            delta_t_in=1.0,
-            delta_t_out=1.0,
-            valve_position=None,
-            outdoor_valid=True
-        )
-        self.assertTrue(success)
-        self.assertNotEqual(physics.loss_factor, 2.0)
+        self.assertTrue(physics.update_model(35.0, 1.0, 1.0, None, outdoor_valid=False))
+        self.assertTrue(physics.update_model(35.0, 1.0, 1.0, None, outdoor_valid=True))
+        self.assertEqual(physics.heatup_samples, [(35.0, 1.0, None), (35.0, 1.0, 1.0)])
 
     async def test_cooling_analyzer_gating(self):
         hass = MagicMock()

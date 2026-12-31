@@ -19,12 +19,12 @@ Don't worry about the math. Here is what it means for you:
 ### 1. Thermal Mass (`mass_factor`)
 *   **What is it?**: How much time is needed to raise the room temperature by 1°C?
 *   **Unit**: Minutes / Degree.
-*   **Learning**: Every time your heating runs and the temperature rises, the system measures the speed. If it heats faster than expected, this number goes down.
+*   **Typical values**: 10–300. Rooms whose valve only opens partly, or that are heated by less than 1°C, are often well above 100.
 
 ### 2. Thermal Loss (`loss_factor`)
 *   **What is it?**: How much extra time is needed per degree of outdoor cold?
 *   **Impact**: On cold days, the system knows it needs *more* time just to fight heat loss through the walls.
-*   **Learning**: Initialized based on "Heating Profile", then continuously fine-tuned by the algorithm (especially on cold days).
+*   **0 is normal**: The value only rises if your heat-ups really take longer when it is colder outside.
 
 ### 3. Deadtime (`deadtime`)
 *   **What is it?**: The delay between "Valve Open" and "Temperature starts rising".
@@ -32,6 +32,13 @@ Don't worry about the math. Here is what it means for you:
     *   Radiators: 15-30 minutes.
     *   Floor Heating: 60-180 minutes.
 *   **Effect**: The start time is shifted earlier by this amount.
+
+### How Mass and Loss Are Learned
+*   Every completed heat-up is recorded: how long it took, by how many degrees the room warmed up, and how cold it was outside. The last **14** are kept.
+*   Not recorded: rises below 0.3°C, and runs in which the valve stayed (almost) closed. If no real outdoor temperature was available, the heat-up still counts, but its outdoor difference is treated as unknown.
+*   From the **third** heat-up on, mass and loss are recalculated from all recorded heat-ups after each run (least-squares fit). Until then the previous values, or the defaults of your Heating Profile, stay in use.
+*   The outdoor influence is deliberately held near 0 until the recorded heat-ups support it. Otherwise the model would explain a slow room with cold weather and start far too early on cold days.
+*   **Reset Thermal Model** also deletes the recorded heat-ups.
 
 ## The Prediction Loop
 

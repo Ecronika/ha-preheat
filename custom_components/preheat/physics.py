@@ -2,19 +2,37 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 
 from .const import (
     DEFAULT_MASS_FACTOR,
     DEFAULT_LOSS_FACTOR,
-    DEFAULT_LEARNING_RATE
 )
+from .heatup_fit import fit_heatup
 
 _LOGGER = logging.getLogger(__name__)
 
 from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .math_preheat import integrate_forecast
+
+MIN_RISE = 0.3  # K, smaller rises are noise
+MAX_HEATUP_SAMPLES = 14
+MIN_HEATUP_SAMPLES = 3  # below this the previous mass/loss stay in use
+
+
+def _valid_samples(raw) -> list[tuple]:
+    """Usable stored heat-ups (duration, rise, outdoor delta or None); drops malformed ones."""
+    samples = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, (list, tuple)) or len(item) != 3:
+            continue
+        numbers = item[:2] if item[2] is None else item
+        if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in numbers) and item[1] >= MIN_RISE:
+            samples.append(tuple(item))
+    return samples[-MAX_HEATUP_SAMPLES:]
+
 
 @dataclass
 class ThermalModelData:
@@ -24,22 +42,24 @@ class ThermalModelData:
     sample_count: int
     avg_error: float = 0.0 # Exponential Moving Average of absolute error used for quality metric
     deadtime: float = 0.0 # V3: Deadtime (Totzeit) in minutes
+    heatup_samples: list | None = None # Recent heat-ups: (duration_min, rise_k, outdoor_delta_k | None)
 
 class ThermalPhysics:
     """
     V2 Physics Model (Updated v2.7.1)
     
     Model: duration = deadtime + (mass * delta_t_in) + (loss * delta_t_out)
+    Learning: mass and loss are refitted from the last 14 heat-ups (see heatup_fit).
     
     Parameters:
         mass_factor (float): Minutes to raise 1K internally [min/K]
             - Represents thermal capacity of room + furnishings
-            - Typical: 10-40 for radiators, 50-120 for floor heating
+            - Typical: 10-300, depending on heating system and how far the valve opens
         
         loss_factor (float): Additional minutes per 1K outdoor delta [min/K]
             - Represents transmission losses through envelope
             - Physical: Inverse of (UA / Power) normalized to temp lift
-            - Typical: 2-10 depending on insulation quality
+            - 0 is normal: the term only grows if the heat-ups show an outdoor influence
             - V2 change: Previously scaled by (delta_t_in/2), now linear.
             - Migration: Old values are automatically reset to profile defaults.
         
@@ -53,22 +73,16 @@ class ThermalPhysics:
     """
 
     def __init__(self, data: ThermalModelData | None = None, 
-                 profile_data: dict | None = None,
-                 learning_rate: float = DEFAULT_LEARNING_RATE) -> None:
+                 profile_data: dict | None = None) -> None:
         """Initialize with existing data or defaults."""
-        self.learning_rate = learning_rate
-        self.last_mass_clamped: str | None = None  # "lower"/"upper" if the last update hit a bound
         self._profile_data = profile_data
+        self.heatup_samples = _valid_samples(getattr(data, "heatup_samples", None))
         
         # Load Defaults from Profile or Constants
-        self.min_mass = 1.0
-        self.max_mass = 120.0
         initial_mass = DEFAULT_MASS_FACTOR
         initial_deadtime = 0.0
         
         if profile_data:
-            self.min_mass = profile_data.get("mass_factor_min", 1.0)
-            self.max_mass = profile_data.get("mass_factor_max", 120.0)
             initial_mass = profile_data.get("default_mass", DEFAULT_MASS_FACTOR)
             initial_deadtime = profile_data.get("deadtime", 0.0)
 
@@ -102,13 +116,12 @@ class ThermalPhysics:
             self._profile_data = profile_data
         profile = self._profile_data or {}
 
-        self.min_mass = profile.get("mass_factor_min", 1.0)
-        self.max_mass = profile.get("mass_factor_max", 120.0)
         self.mass_factor = profile.get("default_mass", DEFAULT_MASS_FACTOR)
         self.loss_factor = profile.get("default_loss", DEFAULT_LOSS_FACTOR)
         self.deadtime = profile.get("deadtime", 0.0)
         self.sample_count = 0
         self.avg_error = 0.0
+        self.heatup_samples = []
 
     def calculate_duration(self, delta_t_internal: float, delta_t_external: float) -> float:
         """
@@ -163,9 +176,6 @@ class ThermalPhysics:
             penalty = (self.avg_error - 15.0) * 2.0 
             score -= int(penalty)
 
-        if self.mass_factor < self.min_mass or self.mass_factor > self.max_mass:
-            score -= 20
-            
         if self.loss_factor > 40.0:
             score -= 10
 
@@ -173,9 +183,9 @@ class ThermalPhysics:
 
     def update_model(self, actual_duration: float, delta_t_in: float, delta_t_out: float,
                      valve_position: float | None = None, outdoor_valid: bool = True) -> bool:
-        """Update the model based on actual performance."""
+        """Record a heat-up and refit mass and loss from the recent ones."""
         # 1. Reject Noise (Input Guard)
-        if delta_t_in < 0.3:
+        if delta_t_in < MIN_RISE:
             _LOGGER.debug("Skipping learning: Internal DeltaT %.1f too small (Noise)", delta_t_in)
             return False
 
@@ -191,95 +201,15 @@ class ThermalPhysics:
         abs_error = abs(error)
         self.avg_error = (0.2 * abs_error) + (0.8 * self.avg_error)
 
-        # 2. Learning Rate Scheduling
-        lr = self.learning_rate 
-        if delta_t_in < 0.8:
-            # Dampen learning for small maintenace heating (0.3 - 0.8K)
-            lr = lr * 0.2 # V2.7.1: Increased from 0.1 to 0.2 to allow slow convergence
-        
-        # 3. Calculate Weighting
-        term_mass = self.mass_factor * delta_t_in
-        term_loss = self.loss_factor * delta_t_out
-        total_term = term_mass + term_loss + 0.001
-        
-        weight_mass = term_mass / total_term
-        weight_loss = term_loss / total_term
-        
-        # 4. Calculate Deltas
-        
-        # Mass connects to Delta_In
-        delta_mass = lr * (error * weight_mass) / delta_t_in
-        # V3.0 Action 1.2: Relaxed gradient clip (0.05 -> 0.30) because we now have a hard 20% Stability Clamp.
-        # This allows faster learning while preventing explosions.
-        delta_mass = self._clip_dual(delta_mass, self.mass_factor, 0.30, 5.0)
-        
-        # Action 1.2: Stability Check
-        new_mass = self.mass_factor + delta_mass
-        self.mass_factor, mass_stable = self._apply_stable_update("Mass Factor", self.mass_factor, new_mass)
+        # 2. Store the raw run (the deadtime may still change) as calculate_duration sees it
+        sample = (actual_duration, delta_t_in, max(0.0, delta_t_out) if outdoor_valid else None)
+        self.heatup_samples = [*self.heatup_samples, sample][-MAX_HEATUP_SAMPLES:]
+        self.sample_count += 1
 
-        # Loss connects to Delta_Out — only learn it when the outdoor reading is real.
-        loss_stable = True
-        delta_loss = 0.0
-        if outdoor_valid and delta_t_out > 0.5:
-            delta_loss = lr * (error * weight_loss) / delta_t_out
-            delta_loss = self._clip_dual(delta_loss, self.loss_factor, 0.30, 2.0)
-        elif outdoor_valid and delta_t_out > 0.1:
-            delta_loss = lr * (error * weight_loss) / max(delta_t_out, 0.5)
-            delta_loss *= 0.3
-            delta_loss = self._clip_dual(delta_loss, self.loss_factor, 0.30, 2.0)
-            
-        if abs(delta_loss) > 0.0001:
-            new_loss = self.loss_factor + delta_loss
-            self.loss_factor, loss_stable = self._apply_stable_update("Loss Factor", self.loss_factor, new_loss)
-
-        # Enforce bounds. Remember whether this update wanted to go past a profile bound
-        # (merely sitting at a bound with ~0 error is fine: loss/deadtime may carry the fit).
-        self.last_mass_clamped = None
-        if self.mass_factor < self.min_mass * 0.99:
-            self.last_mass_clamped = "lower"
-        elif self.mass_factor > self.max_mass * 1.01:
-            self.last_mass_clamped = "upper"
-        self.mass_factor = max(self.min_mass, min(self.max_mass, self.mass_factor))
-        # Loss can go to 0.0 if perfectly insulated/warm
-        self.loss_factor = max(0.0, min(50.0, self.loss_factor))
-        
-        # Action 1.2: Confidence Impact
-        if mass_stable and loss_stable:
-             self.sample_count += 1
-             
+        # 3. Refit
+        if len(self.heatup_samples) >= MIN_HEATUP_SAMPLES:
+            self.mass_factor, self.loss_factor = fit_heatup(self.heatup_samples, self.deadtime)
         return True
-
-    def _apply_stable_update(self, name: str, old_val: float, new_val: float) -> tuple[float, bool]:
-        """
-        Action 1.2: Apply update with stability clamping (max 20% jump).
-        Returns: (clamped_value, is_stable)
-        """
-        if old_val == 0: return new_val, True
-        
-        change_pct = abs(new_val - old_val) / old_val
-        if change_pct > 0.2: # 20% Limit
-            # Clamp
-            limit = old_val * 0.2
-            if new_val > old_val:
-                clamped = old_val + limit
-            else:
-                clamped = old_val - limit
-            
-            _LOGGER.warning(
-                "Model Instability detected for %s! Attempted jump %.2f -> %.2f (%.1f%%). Clamped to %.2f.",
-                name, old_val, new_val, change_pct*100, clamped
-            )
-            return clamped, False
-            
-        return new_val, True
-
-    def _clip_dual(self, delta: float, current: float, rel_limit: float, abs_limit: float) -> float:
-        """Dual clipping: relative AND absolute limits."""
-        # Allow at least some change even if current is small
-        current_safe = max(abs(current), 1.0) 
-        rel_bound = current_safe * rel_limit
-        max_change = min(rel_bound, abs_limit)
-        return max(-max_change, min(max_change, delta))
 
     def to_dict(self) -> dict:
         """Export data."""
@@ -288,5 +218,6 @@ class ThermalPhysics:
             "loss_factor": self.loss_factor,
             "sample_count": self.sample_count,
             "avg_error": self.avg_error,
-            "deadtime": self.deadtime
+            "deadtime": self.deadtime,
+            "heatup_samples": list(self.heatup_samples),
         }

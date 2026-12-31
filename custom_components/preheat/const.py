@@ -2,7 +2,7 @@
 from typing import Final
 
 DOMAIN: Final = "preheat"
-VERSION = "2.12.4"
+VERSION = "2.13.0"
 
 # --- Heating Profiles (V3) ---
 CONF_HEATING_PROFILE: Final = "heating_profile"
@@ -17,8 +17,6 @@ HEATING_PROFILES: Final = {
     PROFILE_IR: {
         "name": "Infrared / Air",
         "deadtime": 5,          # Minutes
-        "mass_factor_min": 5,   # min/K
-        "mass_factor_max": 20,  # min/K
         "default_mass": 10,
         "max_duration": 1.5,    # Hours
         "buffer": 5,            # Minutes
@@ -27,8 +25,6 @@ HEATING_PROFILES: Final = {
     PROFILE_RADIATOR_NEW: {
         "name": "Radiators (Modern)",
         "deadtime": 15,
-        "mass_factor_min": 10,
-        "mass_factor_max": 40,
         "default_mass": 20,
         "max_duration": 2.5,
         "buffer": 10,
@@ -37,8 +33,6 @@ HEATING_PROFILES: Final = {
     PROFILE_RADIATOR_OLD: {
         "name": "Radiators (Old/Cast Iron)",
         "deadtime": 30,
-        "mass_factor_min": 20,
-        "mass_factor_max": 60,
         "default_mass": 30,
         "max_duration": 3.0,
         "buffer": 15,
@@ -47,8 +41,6 @@ HEATING_PROFILES: Final = {
     PROFILE_FLOOR_DRY: {
         "name": "Floor Heating (Dry/Light)",
         "deadtime": 45,
-        "mass_factor_min": 30,
-        "mass_factor_max": 90,
         "default_mass": 50,
         "max_duration": 4.0,
         "buffer": 20,
@@ -57,8 +49,6 @@ HEATING_PROFILES: Final = {
     PROFILE_FLOOR_CONCRETE: {
         "name": "Floor Heating (Concrete/Screed)",
         "deadtime": 120,
-        "mass_factor_min": 60,
-        "mass_factor_max": 240, 
         "default_mass": 100,
         "max_duration": 8.0,
         "buffer": 30,
@@ -85,7 +75,6 @@ CONF_PRESET_MODE: Final = "preset_mode"
 CONF_EXPERT_MODE: Final = "expert_mode"
 
 # Internal Technical Keys
-CONF_EMA_ALPHA: Final = "ema_alpha"
 CONF_BUFFER_MIN: Final = "buffer_minutes"
 CONF_INITIAL_GAIN: Final = "initial_gain"
 CONF_DONT_START_IF_WARM: Final = "dont_start_if_warm"
@@ -99,19 +88,16 @@ PRESETS: Final = {
     PRESET_AGGRESSIVE: {
         CONF_BUFFER_MIN: 20,
         CONF_INITIAL_GAIN: 15.0,
-        CONF_EMA_ALPHA: 0.5,
         CONF_DONT_START_IF_WARM: False,
     },
     PRESET_BALANCED: {
         CONF_BUFFER_MIN: 15,
         CONF_INITIAL_GAIN: 10.0,
-        CONF_EMA_ALPHA: 0.3,
         CONF_DONT_START_IF_WARM: True,
     },
     PRESET_CONSERVATIVE: {
         CONF_BUFFER_MIN: 10,
         CONF_INITIAL_GAIN: 5.0,
-        CONF_EMA_ALPHA: 0.15,
         CONF_DONT_START_IF_WARM: True,
     },
 }
@@ -150,7 +136,6 @@ PHYSICS_STANDARD: Final = "standard"
 PHYSICS_ADVANCED: Final = "advanced"
 
 # Defaults
-DEFAULT_EMA_ALPHA: Final = 0.3
 DEFAULT_ARRIVAL_MIN: Final = 300
 DEFAULT_BUFFER_MIN: Final = 10
 DEFAULT_DEBOUNCE_MIN: Final = 15
@@ -191,7 +176,6 @@ CONF_VALVE_POSITION: Final = "valve_position_sensor"
 # Physics Defaults
 DEFAULT_MASS_FACTOR: Final = 10.0 # Minutes to raise 1°C (Perfect insulation)
 DEFAULT_LOSS_FACTOR: Final = 5.0  # Additional minutes per 1°C of outdoor delta
-DEFAULT_LEARNING_RATE: Final = 0.1
 
 # --- V3.0 Autonomous Features (Shadow Mode) ---
 CONF_PREHEAT_HOLD: Final = "preheat_hold" # Internal switch key
@@ -261,8 +245,6 @@ TARGET_REACHED_TOLERANCE: Final = 0.2  # K
 # Runs that end below the target: extrapolate the heat-up time to the full rise for learning
 MIN_EXTRAPOLATION_RISE: Final = 0.3  # K, minimum achieved rise for a usable extrapolation
 MAX_EXTRAPOLATION_FACTOR: Final = 4.0  # learned rise is at most 4x the achieved rise
-# Repair warning when the mass factor stays at a heating-profile bound for this many learning runs
-MASS_BOUND_STREAK_LIMIT: Final = 5
 MIN_SEGMENT_MINUTES: Final = 60.0      # Minutes
 MIN_SEGMENT_POINTS: Final = 8          # Points
 

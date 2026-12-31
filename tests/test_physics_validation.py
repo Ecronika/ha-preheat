@@ -58,7 +58,7 @@ class TestPhysicsValidation(unittest.TestCase):
             deadtime=15.0
         )
         
-        physics = ThermalPhysics(data, self.profile_rad, 0.1)
+        physics = ThermalPhysics(data, self.profile_rad)
         
         delta_in = 2.0  # 20->22C
         delta_out = 22.0 # 22C In, 0C Out
@@ -86,7 +86,7 @@ class TestPhysicsValidation(unittest.TestCase):
             deadtime=120.0
         )
         
-        physics = ThermalPhysics(data, self.profile_floor, 0.1)
+        physics = ThermalPhysics(data, self.profile_floor)
         
         delta_in = 2.0
         delta_out = 22.0
@@ -105,9 +105,9 @@ class TestPhysicsValidation(unittest.TestCase):
         Scenario: Comparison of Passive House (Loss=1) vs Old Building (Loss=10).
         """
         # Passive House
-        p_passive = ThermalPhysics(ThermalModelData(20, 1.0, 10, 0, 15), self.profile_rad, 0.1)
+        p_passive = ThermalPhysics(ThermalModelData(20, 1.0, 10, 0, 15), self.profile_rad)
         # Old Building
-        p_old = ThermalPhysics(ThermalModelData(20, 10.0, 10, 0, 15), self.profile_rad, 0.1)
+        p_old = ThermalPhysics(ThermalModelData(20, 10.0, 10, 0, 15), self.profile_rad)
         
         d_in = 2.0
         d_out = 30.0 # Extreme cold -10C

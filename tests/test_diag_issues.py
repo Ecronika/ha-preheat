@@ -200,4 +200,4 @@ class TestStructural(unittest.TestCase):
         diag.cleanup_legacy_issues()
         removed = {c.args[0] for c in diag._delete_issue.call_args_list}
         self.assertTrue({"physics_limit", "physics_railing", "physics_railing_mass",
-                         "limit_exceeded", "sensor_unit"} <= removed)
+                         "mass_at_bound", "limit_exceeded", "sensor_unit"} <= removed)

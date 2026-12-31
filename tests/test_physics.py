@@ -79,25 +79,26 @@ class TestPhysics(unittest.TestCase):
         """Verify no change if prediction matches actual."""
         p = ThermalPhysics()
         # Predicted: 20 mins (2K * 10). Actual: 20 mins.
-        updated = p.update_model(20.0, 2.0, 0.0)
-        self.assertTrue(updated)
+        for _ in range(3):
+            self.assertTrue(p.update_model(20.0, 2.0, 0.0))
         self.assertAlmostEqual(p.mass_factor, 10.0, delta=0.01)
 
-    def test_learning_too_slow(self):
-        """Verify adaptation when room heats slower than expected."""
+    def test_learning_starts_with_third_heatup(self):
+        """The previous values stay in use until three heat-ups are recorded."""
         p = ThermalPhysics()
-        initial_mass = p.mass_factor
-        # Predicted 20, Actual 40 -> Undershot -> Increase Mass
+        # Predicted 20, Actual 40 -> room is slower than the model
+        for _ in range(2):
+            p.update_model(40.0, 2.0, 0.0)
+        self.assertEqual((p.mass_factor, p.loss_factor), (DEFAULT_MASS_FACTOR, DEFAULT_LOSS_FACTOR))
         p.update_model(40.0, 2.0, 0.0)
-        self.assertGreater(p.mass_factor, initial_mass)
+        self.assertAlmostEqual(p.mass_factor, 20.0, delta=0.01)
 
-    def test_learning_high_loss(self):
-        """Verify adaptation when outdoor loss is high."""
+    def test_learning_outdoor_influence(self):
+        """Heat-ups that get longer with the cold produce an outdoor term."""
         p = ThermalPhysics()
-        initial_loss = p.loss_factor
-        # Predicted 120, Actual 150 -> Undershot -> Increase Loss
-        p.update_model(150.0, 2.0, 20.0)
-        self.assertGreater(p.loss_factor, initial_loss)
+        for d_out in (10.0, 20.0, 30.0):
+            p.update_model(20.0 + 6.0 * d_out, 2.0, d_out)
+        self.assertGreater(p.loss_factor, 0.0)
 
     def test_noise_filtering(self):
         """Verify filters for small deltas and valve positions."""
@@ -144,66 +145,24 @@ class TestPhysics(unittest.TestCase):
         self.assertEqual(p.avg_error, 0.0)
         self.assertEqual(p.deadtime, 0.0)
 
-    def test_profile_constraints_clamping(self):
-        """Verify V3 Profile constraints."""
-        profile = HEATING_PROFILES[PROFILE_RADIATOR_NEW]
-        p_data = ThermalModelData(mass_factor=20.0, loss_factor=5.0, sample_count=10, deadtime=15.0)
-        physics = ThermalPhysics(data=p_data, profile_data=profile)
-        
-        # Force huge mass
-        physics.mass_factor = 100.0 
-        physics.update_model(100, 1.0, 1.0)
-        self.assertEqual(physics.mass_factor, 40.0) # Max for Radiator New
-        
-        # Force tiny mass
-        physics.mass_factor = 1.0 
-        physics.update_model(100, 1.0, 1.0)
-        self.assertEqual(physics.mass_factor, 10.0) # Min for Radiator New
+    def test_learned_mass_is_not_limited_by_profile(self):
+        """A slow room may learn a mass far above the profile default."""
+        physics = ThermalPhysics(
+            ThermalModelData(mass_factor=20.0, loss_factor=5.0, sample_count=10, deadtime=15.0),
+            HEATING_PROFILES[PROFILE_RADIATOR_NEW],
+        )
+        for _ in range(3):
+            physics.update_model(215.0, 1.0, 1.0)
+        self.assertAlmostEqual(physics.mass_factor, 200.0, delta=1.0)
+        physics.avg_error = 0.0
+        self.assertEqual(physics.health_score, 100)
 
-    def test_stability_hotfix_v271(self):
-        """Verify v2.7.1 stability fixes (Dual Clipping & Weak Signal)."""
-        # Test 1: Small delta_t_in doesn't explode
+    def test_small_rises_stay_stable(self):
+        """Many small maintenance heat-ups neither explode nor drift."""
         phys = ThermalPhysics()
-        phys.mass_factor = 20.0
-        phys.loss_factor = 5.0
-        
-        # Simulate maintenance heating (small delta, noisy)
         for _ in range(50):
-            phys.update_model(
-                actual_duration=15.0,
-                delta_t_in=0.6,  # Just above 0.5 threshold
-                delta_t_out=10.0,
-                valve_position=50.0
-            )
-        
-        # Check bounds
-        self.assertGreater(phys.mass_factor, 10.0)
-        self.assertLess(phys.mass_factor, 50.0)
-        self.assertGreater(phys.loss_factor, 1.0)
-        self.assertLess(phys.loss_factor, 20.0)
-
-        # Test 2: Zero/Small outdoor delta (Summer/Warm day)
-        phys.loss_factor = 5.0
-        phys.update_model(
-            actual_duration=20.0,
-            delta_t_in=2.0,
-            delta_t_out=0.1,  # Below threshold
-            valve_position=80.0
-        )
-        # Loss should NOT have updated matching 5.0
-        self.assertAlmostEqual(phys.loss_factor, 5.0, delta=0.01)
-
-        # Test 3: Weak Signal (0.1 < dt_out < 0.5)
-        # Logic: Update allowed but dampened
-        phys.loss_factor = 5.0
-        phys.update_model(
-            actual_duration=25.0,
-            delta_t_in=2.0,
-            delta_t_out=0.3, # Weak Signal range
-            valve_position=80.0
-        )
-        self.assertNotEqual(phys.loss_factor, 5.0)
-        self.assertTrue(5.0 < phys.loss_factor < 6.0)
+            phys.update_model(actual_duration=15.0, delta_t_in=0.6, delta_t_out=10.0, valve_position=50.0)
+        self.assertAlmostEqual(phys.calculate_duration(0.6, 10.0), 15.0, delta=1.0)
 
     def test_linearity_check(self):
         """Verify No scaler artifact (Linearity Check)."""
@@ -228,33 +187,13 @@ class TestPhysics(unittest.TestCase):
         heat_2 = d2 - 10.0 - 20.0 # 40
         self.assertAlmostEqual(heat_2 / heat_1, 2.0, delta=0.05)
 
-    def test_model_stability_clamping(self):
-        """Action 1.2: Vfy massive changes are clamped at 20% and don't increment sample_count."""
+    def test_every_accepted_heatup_counts_and_window_is_limited(self):
         p = ThermalPhysics()
         p.sample_count = 100
-        p.mass_factor = 20.0
-        
-        # Scenario: Massive Error creates Massive Gradient
-        # Actual=70, Pred=20 (Mass=20*1=20). Error=50.
-        # Delta In = 1.0. Delta Out = 0.0
-        
-        # Run Update
-        p.update_model(actual_duration=70.0, delta_t_in=1.0, delta_t_out=0.0)
-        
-        # Expected:
-        # Pred = 20 + 0 = 20.
-        # Error = 50.
-        # Delta = 0.1 * 50 / 1 = 5.0.
-        # ClipDual(5.0): Max Abs is 5.0. Returns 5.0.
-        # New Mass Unchecked = 25.0 (25% jump).
-        # Stable Update Check: 5 / 20 = 0.25 > 0.20.
-        # Clamps to 1.2 * 20 = 24.0.
-        
-        self.assertAlmostEqual(p.mass_factor, 24.0, delta=0.1) # Clamped value
-        self.assertNotEqual(p.mass_factor, 25.0) # Not full value
-        
-        # Sample Count should NOT increment
-        self.assertEqual(p.sample_count, 100)
+        for i in range(20):
+            p.update_model(70.0 + i, 1.0, 0.0)
+        self.assertEqual(p.sample_count, 120)
+        self.assertEqual([s[0] for s in p.heatup_samples], [70.0 + i for i in range(6, 20)])
 
 if __name__ == '__main__':
     unittest.main()
