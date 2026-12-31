@@ -551,6 +551,7 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
             ATTR_MODEL_LOSS: data_physics["loss_factor"],
             "sample_count": data_physics["sample_count"],
             "avg_error": data_physics.get("avg_error", 0.0),
+            "deadtime": data_physics.get("deadtime", 0.0),
             "heatup_samples": data_physics.get("heatup_samples", []),
             "last_comfort_setpoint": self._last_comfort_setpoint,
             # V2.5

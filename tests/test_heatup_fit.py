@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from custom_components.preheat.const import CONF_HEATING_PROFILE, PROFILE_RADIATOR_NEW
+from custom_components.preheat.const import CONF_HEATING_PROFILE, HEATING_PROFILES, PROFILE_RADIATOR_NEW
 from custom_components.preheat.coordinator import PreheatingCoordinator
 from custom_components.preheat.heatup_fit import fit_heatup
 
@@ -94,6 +94,20 @@ class TestHeatupStorage(unittest.TestCase):
         self.assertEqual(restored.heatup_samples, [*SMALL_RISES, (150, 0.8, None)])
         self.assertEqual(restored.mass_factor, coord.physics.mass_factor)
         self.assertEqual(restored.loss_factor, coord.physics.loss_factor)
+
+    def test_measured_deadtime_survives_restart(self):
+        coord = self._load(self.STORED)
+        coord.physics.deadtime = 52.0
+        for sample in SMALL_RISES:
+            coord.physics.update_model(*sample)
+        restored = self._load(coord._get_data_for_storage()).physics
+        self.assertEqual(restored.deadtime, 52.0)
+        self.assertEqual(restored.calculate_duration(0.8, 15.0), coord.physics.calculate_duration(0.8, 15.0))
+
+    def test_unmeasured_deadtime_uses_profile(self):
+        profile_deadtime = HEATING_PROFILES[PROFILE_RADIATOR_NEW]["deadtime"]
+        for stored in (self.STORED, {**self.STORED, "deadtime": 0.0}):
+            self.assertEqual(self._load(stored).physics.deadtime, profile_deadtime)
 
     def test_damaged_entries_are_dropped(self):
         good = [[130, 0.7, 14.0], [160, 0.8, None]]

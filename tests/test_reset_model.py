@@ -123,6 +123,7 @@ class TestCoordinatorResetModel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["model_mass_factor"], profile["default_mass"])
         self.assertEqual(saved["sample_count"], 0)
         self.assertEqual(saved["heatup_samples"], [])
+        self.assertEqual(saved["deadtime"], profile["deadtime"])  # not the old measurement (88)
         coord.async_refresh.assert_awaited_once()
 
     async def test_reset_model_uses_current_profile(self):

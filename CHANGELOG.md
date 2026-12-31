@@ -16,6 +16,7 @@ The formula stays the same (duration = deadtime + mass × rise + loss × outdoor
 * **Every accepted heat-up counts** towards the confidence. Before, runs that changed the model by more than 20 % did not.
 * Heat-ups without a real outdoor temperature are recorded with an unknown outdoor difference.
 * **Reset Thermal Model** also clears the recorded heat-ups.
+* **Measured deadtime survives a restart**: It was loaded but never saved, so every restart fell back to the profile value and the prediction no longer matched the learned mass until the next heat-up. Zones without a measurement still start from the profile value. Like the mass, a stored deadtime does not follow a later change of the heating profile; press **Reset Thermal Model** after changing it.
 
 ### 🛠️ Diagnostics
 * The *Physical Limit Reached* repair issue no longer fires for a low loss factor, which is normal now.
