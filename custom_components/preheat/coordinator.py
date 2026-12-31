@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
-from datetime import datetime, timedelta, date, timezone
+from datetime import datetime, timedelta, date
 import logging
 from typing import Any, TYPE_CHECKING
 
@@ -31,8 +31,8 @@ from .const import (
     CONF_OUTDOOR_TEMP,
     CONF_WEATHER_ENTITY,
     CONF_WORKDAY,
-    CONF_CALENDAR_ENTITY,
     CONF_ONLY_ON_WORKDAYS,
+    SEARCH_LOOKAHEAD_DAYS,
     CONF_INITIAL_GAIN,
     CONF_BUFFER_MIN,
     CONF_DONT_START_IF_WARM,
@@ -192,11 +192,8 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
             config_entry=entry,
         )
         
-        # Calendar Cache
-        self._calendar_cache: dict[str, Any] = {
-            "last_update": datetime.min.replace(tzinfo=timezone.utc),
-            "blocked_dates": set()
-        }
+        # (fetched at, free days) from the last workday lookup
+        self._non_workdays_cache: tuple[datetime, set[date]] | None = None
 
         self.entry = entry
         self.device_name = entry.title
@@ -940,65 +937,38 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
         self._prev_temp = current_temp
         self._prev_temp_time = now
 
-    async def _get_blocked_dates_from_calendar(self, start_date: datetime) -> set[date]:
-        """Fetch future holidays from calendar."""
-        cal_entity = self._get_conf(CONF_CALENDAR_ENTITY)
-        if not cal_entity: return set()
-        
-        try:
-            # Cache Check
-            now = dt_util.utcnow()
-            last_upd = self._calendar_cache["last_update"]
-            
-            # If cache valid (< 15 min), return it
-            if (now - last_upd) < timedelta(minutes=15):
-                return self._calendar_cache["blocked_dates"]
+    async def _get_non_workdays(self, now: datetime) -> set[date]:
+        """Upcoming days that are free according to the workday sensor, incl. public holidays.
 
-            # Lookahead 8 days (cover +7 days fully)
-            start_local = start_date # Assuming start_date matches entity timezone logic
-            end_local = start_local + timedelta(days=8)
-            
-            # Service Call with Response
-            response = await self.hass.services.async_call(
-                "calendar", "get_events",
-                {
-                    "entity_id": cal_entity, 
-                    "start_date_time": start_local.isoformat(), 
-                    "end_date_time": end_local.isoformat()
-                },
-                blocking=True,
-                return_response=True
-            )
-            
-            blocked = set()
-            if response and cal_entity in response:
-                events = response[cal_entity].get("events", [])
-                for event in events:
-                    # Assume ANY event in this specific calendar denotes a blocking condition (Holiday/Off)
-                    start = event.get("start", {})
-                    
-                    # 1. All Day Event (Simple Date)
-                    if "date" in start:
-                        try:
-                            d = datetime.strptime(start["date"], "%Y-%m-%d").date()
-                            blocked.add(d)
-                        except ValueError: pass
-                    # 2. DateTime Event (Check overlap? For now simpler is better)
-                    elif "dateTime" in start:
-                        try:
-                             dt_start = datetime.fromisoformat(start["dateTime"])
-                             blocked.add(dt_start.date())
-                        except ValueError: pass
-                        
-            # Update Cache
-            self._calendar_cache["last_update"] = now
-            self._calendar_cache["blocked_dates"] = blocked
-            
-            return blocked
-            
-        except Exception as e:
-            _LOGGER.debug("Calendar query failed: %s", e)
+        The sensor's state only covers today, so the Workday integration is asked day by day.
+        """
+        sensor = self._get_effective_workday_sensor()
+        if not sensor or not self._get_conf(CONF_ONLY_ON_WORKDAYS, False):
             return set()
+
+        if self._non_workdays_cache:
+            fetched_at, non_workdays = self._non_workdays_cache
+            if dt_util.utcnow() - fetched_at < timedelta(minutes=15):
+                return non_workdays
+
+        non_workdays = set()
+        try:
+            for offset in range(SEARCH_LOOKAHEAD_DAYS):
+                day = now.date() + timedelta(days=offset)
+                response = await self.hass.services.async_call(
+                    "workday", "check_date",
+                    {"entity_id": sensor, "check_date": day.isoformat()},
+                    blocking=True, return_response=True,
+                )
+                if (response or {}).get(sensor, {}).get("workday") is False:
+                    non_workdays.add(day)
+        except Exception as err:
+            # e.g. sensor not from the Workday integration: weekdays and today's state still apply
+            _LOGGER.debug("[%s] Workday lookup failed: %s", self.device_name, err)
+            return set()
+
+        self._non_workdays_cache = (dt_util.utcnow(), non_workdays)
+        return non_workdays
 
     def _get_effective_workday_sensor(self) -> str | None:
         """Get configured sensor or auto-discover default."""
@@ -1111,8 +1081,8 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
         # Window (Attribute based or internal status)
         is_window = self._window_open_detected
 
-        # Calendar / Workday / Next Event
-        blocked_dates = await self._get_blocked_dates_from_calendar(now)
+        # Workday / Next Event
+        blocked_dates = await self._get_non_workdays(now)
         search_start_date = now
         allowed_weekdays = self._get_allowed_weekdays()
         
@@ -1129,7 +1099,7 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
 
         # Explicit schedule helper (OFF -> next_event is the next comfort start) is the user's
         # authoritative plan and takes priority over House/learned predictions, except on days
-        # excluded by the holiday calendar / workday settings.
+        # excluded by "only on workdays".
         schedule_next_start = self.schedule_provider.get_next_start(now)
         def is_excluded(day: date) -> bool:
             return self._is_excluded_date(day, blocked_dates, allowed_weekdays, search_start_date)
@@ -1142,7 +1112,7 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
         house_conf = 0.0
         house_source = "none"
         if self.house_collector:
-            # Same day exclusions as the zone's own prediction (holiday calendar, workdays)
+            # Same day exclusions as the zone's own prediction
             house_next_event, house_conf, house_source = self.house_collector.get_next_arrival(
                 now, is_excluded=is_excluded
             )

@@ -279,3 +279,32 @@ class TestOptionsFlowClearing(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(CONF_GLOBAL_PRESENCE, new)
         self.assertNotIn(CONF_EVENING_COMFORT_WINDOW, new)
         self.assertEqual(new[CONF_SCHEDULE_ENTITY], "schedule.untouched")  # not in this form
+
+
+class TestOnlyOnWorkdaysOption(unittest.IsolatedAsyncioTestCase):
+    """The option decides whether a zone skips weekends and public holidays."""
+
+    _flow = TestOptionsFlowClearing._flow
+    _submit = TestOptionsFlowClearing._submit
+
+    async def test_shown_for_zones_only(self):
+        for unique_id, expected in ((None, True), ("preheat_system", False)):
+            flow = self._flow(unique_id=unique_id)
+            flow.async_show_form = MagicMock(side_effect=lambda **kw: kw)
+            flow.add_suggested_values_to_schema = MagicMock(side_effect=lambda schema, _: schema)
+            form = await flow.async_step_init()
+            self.assertEqual("only_on_workdays" in [str(k) for k in form["data_schema"].schema], expected)
+
+    async def test_true_and_false_are_stored(self):
+        for value in (True, False):
+            new = await self._submit(self._flow(options={"only_on_workdays": not value}), {"only_on_workdays": value})
+            self.assertIs(new["only_on_workdays"], value)
+
+    def test_every_option_has_a_label(self):
+        import json
+        import pathlib
+        from custom_components.preheat.config_flow import OPTION_SETTINGS
+        root = pathlib.Path(__file__).parents[1] / "custom_components" / "preheat"
+        for name in ("strings.json", "translations/en.json", "translations/de.json"):
+            labels = json.loads((root / name).read_text(encoding="utf-8"))["options"]["step"]["init"]["data"]
+            self.assertEqual(set(OPTION_SETTINGS) - set(labels), set(), name)

@@ -3,7 +3,7 @@ comfort start (its next_event) and take priority over House/learned predictions.
 import sys
 import os
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch, AsyncMock
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -37,13 +37,16 @@ if "homeassistant.helpers.update_coordinator" not in sys.modules:
     sys.modules["homeassistant.helpers.update_coordinator"] = mock_duc_mod
 
 from custom_components.preheat.coordinator import PreheatingCoordinator
+from custom_components.preheat.planner import PreheatPlanner
 from custom_components.preheat.providers import ScheduleProvider
 from custom_components.preheat.const import (
     CONF_BUFFER_MIN,
-    CONF_CALENDAR_ENTITY,
     CONF_CLIMATE,
+    CONF_ONLY_ON_WORKDAYS,
     CONF_SCHEDULE_ENTITY,
+    CONF_WORKDAY,
     REASON_OFF,
+    SEARCH_LOOKAHEAD_DAYS,
 )
 
 TZ = timezone(timedelta(hours=2))
@@ -113,8 +116,8 @@ class TestScheduleProviderNextStart(unittest.TestCase):
 
 class TestCoordinatorUsesScheduleStart(unittest.IsolatedAsyncioTestCase):
 
-    def _make(self, sched_state, options=None, house=(None, 0.0, "none"), zone_event=None, blocked=None):
-        states = {SCHED: sched_state, "climate.benjis_heizung": state("heat", temperature=17.0)}
+    def _make(self, sched_state, options=None, house=(None, 0.0, "none"), zone_event=None, states=None):
+        states = {**(states or {}), SCHED: sched_state, "climate.benjis_heizung": state("heat", temperature=17.0)}
         hass = make_hass(states)
         entry = MagicMock()
         entry.entry_id = "zone"
@@ -126,7 +129,6 @@ class TestCoordinatorUsesScheduleStart(unittest.IsolatedAsyncioTestCase):
             coord = PreheatingCoordinator(hass, entry)
         coord._get_operative_temperature = AsyncMock(return_value=18.0)
         coord._get_outdoor_temp_current = AsyncMock(return_value=8.0)
-        coord._get_blocked_dates_from_calendar = AsyncMock(return_value=blocked or set())
         coord.session_manager.check_debounce = AsyncMock()
         coord.planner = MagicMock()
         coord.planner.get_next_scheduled_event.return_value = zone_event
@@ -138,10 +140,10 @@ class TestCoordinatorUsesScheduleStart(unittest.IsolatedAsyncioTestCase):
         coord.physics.calculate_duration.return_value = 75.0
         return coord
 
-    async def _ctx(self, coord):
+    async def _ctx(self, coord, now=NOW):
         clock = MagicMock()
-        clock.now.return_value = NOW
-        clock.utcnow.return_value = NOW.astimezone(timezone.utc)
+        clock.now.return_value = now
+        clock.utcnow.return_value = now.astimezone(timezone.utc)
         with patch("custom_components.preheat.coordinator.dt_util", clock):
             return await coord._collect_context()
 
@@ -184,11 +186,83 @@ class TestCoordinatorUsesScheduleStart(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx["next_event"], zone_evt)
         self.assertEqual(ctx["next_event_source"], "zone")
 
-    async def test_holiday_calendar_excludes_schedule_start(self):
-        zone_evt = datetime(2026, 10, 9, 6, 0, tzinfo=TZ)
-        coord = self._make(state("off", next_event=NEXT_ON),
-                           options={CONF_CALENDAR_ENTITY: "calendar.holidays"},
-                           zone_event=zone_evt, blocked={NEXT_ON.date()})
-        ctx = await self._ctx(coord)
+    # --- Only preheat on workdays ---------------------------------------------
+
+    WORKDAY = "binary_sensor.workday"
+    EVE = datetime(2026, 12, 31, 18, 0, tzinfo=TZ)                  # Thursday
+    NEW_YEAR = datetime(2027, 1, 1, 6, 0, tzinfo=TZ)                # Friday, public holiday
+    MONDAY = datetime(2027, 1, 4, 6, 0, tzinfo=TZ)
+
+    def _new_year_zone(self, option=True, sched=True, check_date=None):
+        """Zone with its own 06:00 pattern; the Workday integration knows Mon-Fri and Jan 1."""
+        def answer(domain, service, data, blocking, return_response):
+            self.assertEqual((domain, service, blocking, return_response), ("workday", "check_date", True, True))
+            day = date.fromisoformat(data["check_date"])
+            return {data["entity_id"]: {"workday": day.weekday() < 5 and day != self.NEW_YEAR.date()}}
+
+        sensor = state("on", workdays=["mon", "tue", "wed", "thu", "fri"])
+        coord = self._make(state("off", next_event=self.NEW_YEAR) if sched else state("off"),
+                           options={CONF_ONLY_ON_WORKDAYS: option, CONF_WORKDAY: self.WORKDAY},
+                           states={self.WORKDAY: sensor})
+        coord.hass.services.async_call = AsyncMock(side_effect=check_date or answer)
+        coord.planner = PreheatPlanner()
+        for weeks in range(1, 5):
+            for day in (self.NEW_YEAR, self.MONDAY):
+                past = (day - timedelta(weeks=weeks)).date()
+                coord.planner.history[past.weekday()].append((past, 360))
+        return coord
+
+    async def _eve(self, coord, minutes=0):
+        with patch("custom_components.preheat.planner.dt_util.as_local", side_effect=lambda d: d):
+            return await self._ctx(coord, self.EVE + timedelta(minutes=minutes))
+
+    def _house_excludes(self, coord, day):
+        return coord.house_collector.get_next_arrival.call_args.kwargs["is_excluded"](day)
+
+    async def test_upcoming_holiday_is_skipped(self):
+        coord = self._new_year_zone()
+        ctx = await self._eve(coord)
+        self.assertIn(self.NEW_YEAR.date(), ctx["blocked_dates"])
         self.assertIsNone(ctx["schedule_next_start"])
-        self.assertEqual(ctx["next_event"], zone_evt)
+        self.assertEqual(ctx["next_event"], self.MONDAY)
+        asked = [c.args[2]["check_date"] for c in coord.hass.services.async_call.call_args_list]
+        self.assertEqual(asked, [(self.EVE.date() + timedelta(days=i)).isoformat()
+                                 for i in range(SEARCH_LOOKAHEAD_DAYS)])
+
+    async def test_house_prediction_skips_upcoming_holiday(self):
+        coord = self._new_year_zone(sched=False)
+        await self._eve(coord)
+        self.assertTrue(self._house_excludes(coord, self.NEW_YEAR.date()))
+        self.assertFalse(self._house_excludes(coord, self.MONDAY.date()))
+
+    async def test_option_off_never_asks(self):
+        coord = self._new_year_zone(option=False)
+        ctx = await self._eve(coord)
+        coord.hass.services.async_call.assert_not_called()
+        self.assertEqual(ctx["blocked_dates"], set())
+        self.assertEqual(ctx["next_event"], self.NEW_YEAR)
+
+    async def test_failed_lookup_falls_back_and_retries(self):
+        coord = self._new_year_zone(check_date=RuntimeError("service not found"))
+        for cycle in (1, 2):
+            ctx = await self._eve(coord, minutes=cycle)
+            self.assertEqual(ctx["next_event"], self.NEW_YEAR)       # as before: not known yet
+            self.assertTrue(self._house_excludes(coord, date(2027, 1, 2)))   # Saturday still free
+            self.assertEqual(coord.hass.services.async_call.call_count, cycle)
+
+    async def test_no_answer_blocks_nothing(self):
+        for answer in ({}, None):
+            coord = self._new_year_zone(check_date=[answer] * SEARCH_LOOKAHEAD_DAYS)
+            ctx = await self._eve(coord)
+            self.assertEqual(ctx["blocked_dates"], set())
+            self.assertEqual(ctx["next_event"], self.NEW_YEAR)
+
+    async def test_lookup_is_cached_for_15_minutes(self):
+        coord = self._new_year_zone()
+        calls = coord.hass.services.async_call
+        await self._eve(coord)
+        ctx = await self._eve(coord, minutes=14)
+        self.assertEqual(calls.call_count, SEARCH_LOOKAHEAD_DAYS)
+        self.assertEqual(ctx["next_event"], self.MONDAY)
+        await self._eve(coord, minutes=15)
+        self.assertEqual(calls.call_count, 2 * SEARCH_LOOKAHEAD_DAYS)

@@ -1,3 +1,19 @@
+## v2.13.1 (2026-12-31) - No Preheating on Public Holidays 🎄
+**Patch Release**
+
+Zones, including those with their own schedule, can now skip public holidays.
+
+> [!IMPORTANT]
+> **You have to switch this on for each zone**: zone options → *Only preheat on workdays*. Without it, nothing changes and zones keep preheating on public holidays. It needs a Workday Sensor.
+
+### 🐛 Bug Fixes
+* **"Only preheat on workdays" could not be switched on**: The option was evaluated and translated, but missing from the zone options. It is off by default.
+* **Upcoming holidays were not recognised**: Only today's state of the Workday Sensor was used, so a holiday counted as a workday until midnight, and preheating for an early start could begin the evening before. The Workday integration is now asked for today and the next 7 days. If that is not possible (e.g. another kind of sensor), the configured weekdays and today's state apply as before.
+* **Removed the holiday calendar** (`holiday_calendar_entity`): It could not be selected and never had an effect. Add your own days off to the Workday integration instead. Old stored values are ignored.
+* **Missing labels** in the options of the "Preheat System" entry (global presence, arrival comfort bias, evening comfort window).
+
+---
+
 ## v2.13.0 (2026-12-31) - Heat-Up Learning Reworked 🧠
 **Minor Release**
 

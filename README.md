@@ -1,4 +1,4 @@
-# Intelligent Preheating for Home Assistant (v2.13.0)
+# Intelligent Preheating for Home Assistant (v2.13.1)
 
 **Turn your heating into a Predictive Smart System.**
 
@@ -39,7 +39,7 @@ Use the official **Smart Setpoint Controller** Blueprint. It connects this integ
 ### 🧠 Intelligence & Learning
 *   **Self-Learning Physics**: Automatically calculates `Thermal Mass`, `Thermal Loss`, and `Deadtime`. Supports **Euler Simulation** for complex scenarios.
 *   **The Observer**: Learns your habits to predict *when* you leave (Shadow Mode), providing "Next Departure" insights.
-*   **Calendar Intelligence**: Auto-detects holidays and shifts via Calendar integration to skip preheating intelligently.
+*   **Holiday Awareness**: Zones can skip weekends and public holidays, including upcoming ones, based on your Workday Sensor (opt-in per zone).
 *   **🚀 Retroactive Bootstrap**: On first install, the system automatically scans your Home Assistant history to learn your habits instantly. No more "cold start" week!
 
 ### 🏠 House Arrival Hub (New in v2.11)

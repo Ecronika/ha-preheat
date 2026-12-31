@@ -53,11 +53,14 @@ These options are configured on each individual zone entry:
 ### 🛑 Optimal Stop
 *   **Enable Optimal Stop**: Activates "Coast-to-Stop" logic to save energy. Turns off the heating early if the room stays warm enough until the schedule ends.
 *   **Use House Arrival prediction** (`use_house_arrivals`, default on): When on, a confident House Arrival Hub prediction (or its evening fallback window) replaces this zone's own learned arrival pattern. Turn it off for zones with their own rhythm (e.g. a bedroom); the zone then uses its own pattern.
-*   **Schedule Entity**: A `schedule` helper defining your comfort periods. While it is **off**, its next ON transition is used as the next preheat target (taking priority over House and learned arrival predictions; days excluded by the holiday calendar or workday settings are skipped). While it is **on**, the end of the current period is used as the session end for Optimal Stop.
+*   **Schedule Entity**: A `schedule` helper defining your comfort periods. While it is **off**, its next ON transition is used as the next preheat target (taking priority over House and learned arrival predictions; days excluded by *Only preheat on workdays* are skipped). While it is **on**, the end of the current period is used as the session end for Optimal Stop.
 
 ### 🔒 External Control
 *   **External Inhibit (Lock/Window)**: Select a `binary_sensor`, `switch`, or `input_boolean` that blocks preheating when ON (e.g., window sensor to pause heating when open).
 *   **Workday Sensor**: Select a `binary_sensor` (usually `binary_sensor.workday_sensor`) to distinguish weekends/holidays.
+*   **Only preheat on workdays** (`only_on_workdays`, default off): When on, this zone does not preheat for days the Workday Sensor reports as free. This applies to the schedule, the House prediction and the zone's own pattern. Has to be switched on **for each zone** and needs a Workday Sensor (the one selected above, or `binary_sensor.workday_sensor`).
+    *   With a sensor from Home Assistant's **Workday** integration, public holidays of the next 7 days are known in advance. Any other `binary_sensor` only provides its `workdays` attribute, if present, and whether *today* is free.
+    *   Add company holidays or other days off to the Workday integration (*Add holidays*).
 *   **Valve Position Sensor**: Optional sensor for TRV valve position (improves learning accuracy).
 
 ---

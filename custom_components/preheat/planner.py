@@ -413,7 +413,7 @@ class PreheatPlanner:
             check_date = today_date + timedelta(days=day_offset)
             weekday = check_date.weekday()
             
-            # 1. Blocked Dates (Holidays from Calendar)
+            # 1. Blocked Dates (non-workdays, incl. public holidays)
             if blocked_dates and check_date in blocked_dates:
                  continue
 

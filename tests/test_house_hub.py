@@ -34,7 +34,7 @@ import custom_components.preheat.house_collector as hc
 from custom_components.preheat.house_collector import HouseArrivalCollector, HOUSE_ARRIVAL_MAX_AGE_DAYS
 from custom_components.preheat.coordinator import PreheatingCoordinator
 from custom_components.preheat.const import (
-    CONF_CALENDAR_ENTITY, CONF_USE_HOUSE_ARRIVALS, CONF_WORKDAY,
+    CONF_USE_HOUSE_ARRIVALS, CONF_WORKDAY,
 )
 
 TZ = timezone.utc
@@ -180,14 +180,14 @@ class TestCoordinatorIntegration(unittest.IsolatedAsyncioTestCase):
         return coord
 
     async def _ctx(self, coord, blocked=frozenset()):
-        coord._get_blocked_dates_from_calendar = AsyncMock(return_value=set(blocked))
+        coord._get_non_workdays = AsyncMock(return_value=set(blocked))
         import custom_components.preheat.coordinator as cm
         with patch.object(cm, "dt_util", clock(NOW)):
             return await coord._collect_context()
 
     async def test_house_gets_zone_exclusions(self):
         blocked = {NOW.date() + timedelta(days=2)}
-        coord = self._coord({CONF_CALENDAR_ENTITY: "calendar.holidays"})
+        coord = self._coord({})
         await self._ctx(coord, blocked)
         is_excluded = coord.house_collector.get_next_arrival.call_args.kwargs["is_excluded"]
         self.assertTrue(is_excluded(NOW.date() + timedelta(days=2)))
