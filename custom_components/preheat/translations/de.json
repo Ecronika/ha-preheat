@@ -60,7 +60,7 @@
           "weather_entity": "Wetter-Dienst",
           "outdoor_temp_sensor": "Au\u00dfentemperatur",
           "workday_sensor": "Arbeitstag-Sensor",
-          "only_on_workdays": "Nur an Arbeitstagen vorheizen (Wochenende/Feiertage ignorieren)",
+          "only_on_workdays": "Nur an Arbeitstagen vorheizen (nicht an Wochenenden und Feiertagen)",
           "preheat_lock": "Externe Sperre / Fensterkontakt",
           "initial_gain": "Start-Aufheizfaktor (min/K)",
           "buffer_minutes": "Sicherheitspuffer (Minuten)",
@@ -80,6 +80,9 @@
           "max_preheat_hours": "Max. Vorheizdauer (Stunden)",
           "enable_optimal_stop": "Optimal Stop aktivieren (Coasting)",
           "use_house_arrivals": "Haus-Ankunftsprognose verwenden",
+          "global_presence_source": "Globaler Anwesenheitssensor",
+          "arrival_comfort_bias": "Komfort-Gewichtung der Ankunftszeit",
+          "evening_comfort_window": "Abend-Komfortfenster (z. B. 17:00-22:00)",
           "schedule_entity": "Zeitplan-Helfer (Schedule Entity)",
           "stop_tolerance": "Abschalt-Toleranz (K)",
           "max_coast_hours": "Max. Coasting-Dauer (Stunden)"

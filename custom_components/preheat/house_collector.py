@@ -276,8 +276,7 @@ class HouseArrivalCollector:
     ) -> tuple[datetime | None, float, str]:
         """Predict the next expected house arrival time and return (arrival_dt, confidence, source).
 
-        `is_excluded` lets a zone skip days it does not preheat on (holiday calendar,
-        "only on workdays").
+        `is_excluded` lets a zone skip days it does not preheat on ("only on workdays").
         """
         now_local = dt_util.as_local(now)
         today_date = now_local.date()

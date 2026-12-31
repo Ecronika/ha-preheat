@@ -16,7 +16,7 @@ class Context(TypedDict):
     is_occupied: bool
     is_window_open: bool
     
-    # Configuration / Calendar
+    # Configuration / Workdays
     target_setpoint: float
     next_event: datetime | None
     blocked_dates: set[date]

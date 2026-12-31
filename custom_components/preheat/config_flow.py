@@ -39,6 +39,7 @@ from .const import (
     CONF_ARRIVAL_COMFORT_BIAS,
     CONF_EVENING_COMFORT_WINDOW,
     CONF_USE_HOUSE_ARRIVALS,
+    CONF_ONLY_ON_WORKDAYS,
 )
 
 # Centralized Option Definitions (Key -> {selector, default})
@@ -96,6 +97,10 @@ OPTION_SETTINGS = {
     CONF_WORKDAY: {
         "selector": selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor")),
         "default": None
+    },
+    CONF_ONLY_ON_WORKDAYS: {
+        "selector": selector.BooleanSelector(),
+        "default": False
     },
     CONF_VALVE_POSITION: {
         "selector": selector.EntitySelector(
