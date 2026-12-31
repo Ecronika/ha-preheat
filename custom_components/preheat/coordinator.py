@@ -34,7 +34,6 @@ from .const import (
     CONF_CALENDAR_ENTITY,
     CONF_ONLY_ON_WORKDAYS,
     CONF_INITIAL_GAIN,
-    CONF_EMA_ALPHA,
     CONF_BUFFER_MIN,
     CONF_DONT_START_IF_WARM,
     # CONF_START_GRACE, # Unused
@@ -356,7 +355,6 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
 
         # Hardcoded Best Practices (Removal of Expert Tweaks)
         if key == CONF_RISK_MODE: return RISK_BALANCED
-        if key == CONF_EMA_ALPHA: return 0.3
         if key == CONF_STOP_TOLERANCE: return 0.5
         if key == CONF_DONT_START_IF_WARM: return True
         if key == CONF_AIR_TO_OPER_BIAS: return 0.0
@@ -419,15 +417,13 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
                     loss_factor=data.get(ATTR_MODEL_LOSS, 5.0), # Default
                     sample_count=data.get("sample_count", 0),
                     avg_error=data.get("avg_error", 0.0),
-                    deadtime=data.get("deadtime", 0.0)
+                    deadtime=data.get("deadtime", 0.0),
+                    heatup_samples=data.get("heatup_samples"),
                 ) if mass is not None or ATTR_MODEL_LOSS in data else None
-                
-                learning_rate = self._get_conf(CONF_EMA_ALPHA, 0.1)
                 
                 self.physics = ThermalPhysics(
                     data=p_data,
                     profile_data=profile_data,
-                    learning_rate=learning_rate
                 )
                 
                 # V2.5 Load Cooling Data
@@ -511,10 +507,7 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
                 # not the generic placeholder model created in __init__.
                 profile_key = self._get_conf(CONF_HEATING_PROFILE, PROFILE_RADIATOR_NEW)
                 profile_data = HEATING_PROFILES.get(profile_key, HEATING_PROFILES[PROFILE_RADIATOR_NEW])
-                self.physics = ThermalPhysics(
-                    profile_data=profile_data,
-                    learning_rate=self._get_conf(CONF_EMA_ALPHA, 0.1),
-                )
+                self.physics = ThermalPhysics(profile_data=profile_data)
                 self.cooling_analyzer.learned_tau = profile_data.get("default_coast", 4.0)
                 self.cooling_analyzer.confidence = 0.0
                 self.tau_revalidated = True
@@ -558,6 +551,7 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
             ATTR_MODEL_LOSS: data_physics["loss_factor"],
             "sample_count": data_physics["sample_count"],
             "avg_error": data_physics.get("avg_error", 0.0),
+            "heatup_samples": data_physics.get("heatup_samples", []),
             "last_comfort_setpoint": self._last_comfort_setpoint,
             # V2.5
             "model_cooling_tau": self.cooling_analyzer.learned_tau,
@@ -1853,7 +1847,6 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
                     outdoor_valid=self._outdoor_is_real,
                 )
                 if success:
-                    self.diagnostics.note_model_update(self.physics)
                     await self._async_save_data()
                     _LOGGER.info("Learning Success: Mass=%.1f, Loss=%.1f", self.physics.mass_factor, self.physics.loss_factor)
         

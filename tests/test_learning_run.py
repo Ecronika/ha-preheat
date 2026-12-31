@@ -155,20 +155,35 @@ class TestPreheatRun(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coord._preheat_started_at, T0)
         self.assertEqual(self.coord._start_temp, 19.0)
 
+    async def _heatup(self, start, minutes, outdoor, hold=0):
+        """One complete run: start, target (21.0) reached after `minutes`, stop at arrival."""
+        await self._cycle(start, True, outdoor=outdoor)
+        self.clock.advance(minutes)
+        await self._cycle(21.0, True, outdoor=outdoor)
+        self.clock.advance(hold)
+        await self._cycle(21.0, False, outdoor=outdoor)
+
     async def test_model_learns_downward_when_room_heats_faster(self):
         """Overestimated duration must shrink the mass factor (was impossible before)."""
         physics = ThermalPhysics(
             data=ThermalModelData(mass_factor=40.0, loss_factor=2.0, sample_count=5, deadtime=10.0),
-            profile_data={"mass_factor_min": 10, "mass_factor_max": 60, "default_mass": 20},
         )
-        self.coord.physics = physics
-        predicted = physics.calculate_duration(2.0, 16.0)  # 10 + 80 + 32 = 122 min
+        self.coord.physics = physics            # predicts 10 + 80 + 32 = 122 min
 
-        await self._cycle(19.0, True)
-        self.clock.advance(50)
-        await self._cycle(21.0, True)        # reached after 50 min
-        self.clock.advance(predicted - 50)
-        await self._cycle(21.0, False)       # arrival
+        for _ in range(3):
+            await self._heatup(19.0, 50, 5.0, hold=72)
 
         self.assertLess(physics.mass_factor, 40.0)
-        self.assertEqual(physics.sample_count, 6)
+        self.assertEqual(physics.sample_count, 8)
+
+    async def test_small_rise_slow_room_is_learned_within_five_heatups(self):
+        """0.8 K takes 180 min whatever the weather: the prediction must fit at any outdoor delta."""
+        self.coord._store.async_load = AsyncMock(return_value=None)
+        await self.coord.async_load_data()      # fresh zone with the configured profile
+
+        for outdoor in (7.0, 5.0, 9.0, 3.0, 6.0):
+            await self._heatup(20.2, 180, outdoor, hold=30)
+
+        for outdoor_delta in (5.0, 15.0, 25.0):
+            self.assertAlmostEqual(
+                self.coord.physics.calculate_duration(0.8, outdoor_delta), 180.0, delta=20.0)

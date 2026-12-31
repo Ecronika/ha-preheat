@@ -1,4 +1,4 @@
-# Intelligent Preheating for Home Assistant (v2.12.4)
+# Intelligent Preheating for Home Assistant (v2.13.0)
 
 **Turn your heating into a Predictive Smart System.**
 
@@ -53,7 +53,7 @@ Use the official **Smart Setpoint Controller** Blueprint. It connects this integ
 ### 🛡️ Safety & Responsiveness
 *   **Frost Protection**: Heating is automatically forced ON if the temperature drops below 5°C, even if the system is disabled.
 *   **⚡ Reactive Setpoints**: The system re-calculates *immediately* when you change the target temperature (0 latency).
-*   **Physics Safety Net**: The thermal model uses a physics-based model with stability protection (clamping, 20% jump limitation).
+*   **Physics Safety Net**: The thermal model is recalculated from the last 14 heat-ups, so a single outlier has limited weight. Mass and loss can never become negative and stay within fixed limits; noise (rises below 0.3 K, closed valve) is ignored.
 
 ### 📉 Energy Saving
 *   **Optimal Stop (Coast-to-Vacancy)**: Turns off the heating early if the room stays warm enough until the schedule ends (opt-in).

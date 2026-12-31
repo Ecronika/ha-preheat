@@ -37,7 +37,7 @@ from custom_components.preheat.const import (
     CONF_PHYSICS_MODE, PHYSICS_STANDARD, PHYSICS_ADVANCED,
     CONF_USE_FORECAST, CONF_WEATHER_ENTITY,
     CONF_INITIAL_GAIN, CONF_MAX_PREHEAT_HOURS,
-    CONF_RISK_MODE, RISK_BALANCED, CONF_EMA_ALPHA
+    CONF_RISK_MODE, RISK_BALANCED
 )
 
 class TestConfigDefaults(unittest.TestCase):
@@ -88,4 +88,3 @@ class TestConfigDefaults(unittest.TestCase):
         coord = PreheatingCoordinator(self.hass, self.entry)
         
         self.assertEqual(coord._get_conf(CONF_RISK_MODE, None), RISK_BALANCED)
-        self.assertEqual(coord._get_conf(CONF_EMA_ALPHA, None), 0.3)
